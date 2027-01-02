@@ -2,13 +2,15 @@
 # The test of scripts/demo.sh: its set-up comes up, the example work is
 # there, and nothing is left behind, however it is left. It asks as the
 # Slayer does, with the real `maykr`, which runs in the browser's place.
-# scripts/rehearsal.sh runs it, for it needs what the rehearsal needs.
+# scripts/rehearsal.sh runs it beside the scenes, for it needs what they need.
 set -eu
 cd "$(dirname "$0")/.."
 
 tmp=$(CDPATH='' cd -- "$(mktemp -d "${TMPDIR:-/tmp}/vdt.XXXXXX")" && pwd -P)
 ended=
 trap 'rm -rf "$tmp"; [ -n "$ended" ] || exit 1' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 mkdir "$tmp/t"
 
 fail() {

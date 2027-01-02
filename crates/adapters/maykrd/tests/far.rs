@@ -87,7 +87,16 @@ impl Site {
     /// daemon knows it.
     fn new(there: impl Fn(&str) -> String) -> Self {
         // A short name: the path of a socket below it must not be too long.
-        let lab = Lab::new("far");
+        Self::on(Lab::new("far"), there)
+    }
+
+    /// The same without a repository: its git is a stand-in, which opens a
+    /// clone and makes no worktree in it.
+    fn without_git(there: impl Fn(&str) -> String) -> Self {
+        Self::on(Lab::without_git("far"), there)
+    }
+
+    fn on(lab: Lab, there: impl Fn(&str) -> String) -> Self {
         let dir = |name: &str| lab.dir(name).display().to_string();
         let var = |name: &str| match name {
             "MAYKR_CONFIG_DIR" => Some(dir("daemon/config")),
@@ -235,8 +244,18 @@ impl Far {
 }
 
 fn far() -> Far {
+    far_on(Lab::new("far"))
+}
+
+/// The same, for what comes before a worktree is made: see
+/// `Site::without_git`.
+fn far_without_git() -> Far {
+    far_on(Lab::without_git("far"))
+}
+
+fn far_on(lab: Lab) -> Far {
     let prefix = format!("/maykr-far-d-{}", std::process::id());
-    let site = Site::new(|name| format!("{prefix}/{name}"));
+    let site = Site::on(lab, |name| format!("{prefix}/{name}"));
     let root = site.lab.dir("far");
     let exec = LocalExec::new(triton(), root.join("home/agent"));
     let far = FarArena::new(Rc::new(exec), &root, &prefix).forbid(&site.lab.dir("daemon"));
@@ -341,9 +360,8 @@ fn everything_of_a_session_is_made_on_its_arena_and_removed_there() {
 /// here they would be the daemon's own, and its sessions would start on
 /// the daemon's host.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
-    let it = far();
+    let it = far_without_git();
     let tool = it.far.path("bin/mux").display().to_string();
     let socket = it.far.path("s.sock").display().to_string();
     for word in ["own".to_owned(), format!("socket:{socket}")] {
@@ -370,9 +388,8 @@ fn the_mux_of_an_arena_is_asked_over_there_whatever_its_word() {
 /// The mux a beat works with leaves an Arena alone that did not answer a
 /// command a moment ago: it says so at once and asks nobody there.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_mux_of_a_project_asks_nothing_of_an_arena_that_is_away() {
-    let it = far();
+    let it = far_without_git();
     let way = Rc::new(it.far.clone());
     let mut shared = it.site.shared(way.clone());
     shared.ways = Ways::default().watching(triton(), way, None);
@@ -537,9 +554,8 @@ fn work_that_is_nowhere_else_is_never_removed() {
 /// of the role would be told. Its terminal is looked for with the mux of
 /// the daemon, on the server of the role's Arena.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told() {
-    let it = far();
+    let it = far_without_git();
     let project: ProjectKey = "widget".parse().unwrap();
     let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
     // A Project that is not open has no seat to take.
@@ -568,9 +584,8 @@ fn a_seat_taken_by_hand_is_told_what_a_session_of_the_coordinating_role_is_told(
 /// role files say: the shipped ones of the PM and the UAC have a table for
 /// it. They are read when the daemon starts.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
-    let it = far();
+    let it = far_without_git();
     let project: ProjectKey = "widget".parse().unwrap();
     let start = || {
         let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
@@ -609,11 +624,10 @@ fn what_can_be_opened_is_what_the_role_files_say_when_the_daemon_starts() {
 /// No session of such a role could be started: the Slayer hears it when the
 /// daemon starts, and not from a session that does not come.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_role_on_a_harness_that_may_not_run_refuses_the_project_and_says_which() {
     let project: ProjectKey = "widget".parse().unwrap();
     let refused = |change: fn(&Site)| {
-        let it = far();
+        let it = far_without_git();
         change(&it.site);
         let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
         let refused = rest.add(&project).expect_err("it may not run").to_string();
@@ -790,9 +804,8 @@ fn a_managed_program_is_placed_there_and_a_session_then_runs_it_by_a_path_that_s
 /// too. No archive is fetched here: the version lies there already, and the
 /// daemon checks it and takes it into use.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_daemon_places_the_guard_where_the_sessions_look_for_it() {
-    let it = far();
+    let it = far_without_git();
     for arena in [ganymede(), triton()] {
         let named = it.program(&arena, "guard");
         let named = if arena == triton() {
@@ -857,9 +870,8 @@ fn a_release_has_the_status_line_beside_the_cli() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
-    let it = far();
+    let it = far_without_git();
     let shared = it.site.shared(Rc::new(it.far.clone()));
     let mut programs = shared.programs.clone();
     let ganymede: ArenaName = "ganymede".parse().unwrap();
@@ -884,9 +896,8 @@ fn on_the_daemons_own_host_no_program_is_managed_by_this_word() {
 /// The daemon asks the mux of its own host with its own tool, and that of
 /// another host with the tool there.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_table_of_an_arena_names_its_mux_when_it_is_another_host_and_only_then() {
-    let it = far();
+    let it = far_without_git();
     let shared = it.site.shared(Rc::new(it.far.clone()));
     let mut programs = shared.programs.clone();
     let refused = |programs: &Programs, name: &str| {
@@ -931,7 +942,10 @@ struct Played {
 
 impl Played {
     fn new() -> Self {
-        let it = far();
+        Self::on(far())
+    }
+
+    fn on(it: Far) -> Self {
         let project: ProjectKey = "widget".parse().unwrap();
         let mut rest = Rest::new(it.site.shared(Rc::new(it.far.clone())));
         rest.add(&project).unwrap();
@@ -1396,9 +1410,8 @@ fn a_worktree_with_the_home_in_it_opens_nothing() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_file_about_the_guard_that_is_refused_opens_no_project() {
-    let it = far();
+    let it = far_without_git();
     for (text, says) in [
         ("allow = [\"rm -rf src\"]\n", "guard.toml"),
         ("clean = [\"a/b\"]\n", "plain names of directories"),
@@ -1480,9 +1493,8 @@ fn a_harness_whose_program_is_not_there_is_not_started_and_no_tab_is_made() {
 /// A daemon tries such a start as often as any other, says so once, and makes
 /// nothing meanwhile.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_summon_whose_harness_is_not_there_is_tried_three_times_and_told_once() {
-    let played = Played::new();
+    let played = Played::on(far_without_git());
     fs::remove_file(played.it.program(&triton(), "harness")).unwrap();
     let bead = played.assigned();
     let before = below(&played.it.site.lab.dir("far"));
@@ -1600,9 +1612,8 @@ fn a_harness_that_is_missing_stops_no_session_of_another_one() {
 /// program for it where the role runs: the Slayer is not offered it, and
 /// reads what to add.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_harness_without_a_program_on_the_arena_is_not_offered() {
-    let it = far();
+    let it = far_without_git();
     let profiles = it.site.home.config().join("harness");
     fs::copy(profiles.join("claude.toml"), profiles.join("other.toml")).unwrap();
     let project: ProjectKey = "widget".parse().unwrap();
@@ -1635,7 +1646,6 @@ fn a_harness_without_a_program_on_the_arena_is_not_offered() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn an_arena_nobody_described_opens_no_project() {
     for (file, from, to, says) in [
         (
@@ -1657,7 +1667,7 @@ fn an_arena_nobody_described_opens_no_project() {
             "names no daemon",
         ),
     ] {
-        let site = Site::new(|name| format!("/far/{name}"));
+        let site = Site::without_git(|name| format!("/far/{name}"));
         site.edit(file, from, to);
         if from == "[arena.triton]" {
             site.edit(file, "[arena.triton.harness]", "[arena.rhea.harness]");
@@ -1673,7 +1683,10 @@ fn an_arena_nobody_described_opens_no_project() {
 
 /// The site with a stand-in for ssh, which notes that it was asked.
 fn checked() -> Site {
-    let site = Site::new(|name| format!("@FAR@/{name}"));
+    checked_on(Site::without_git(|name| format!("@FAR@/{name}")))
+}
+
+fn checked_on(site: Site) -> Site {
     let far = site.lab.dir("far").display().to_string();
     for file in ["arenas.toml", "tools.toml"] {
         let path = site.lab.dir("daemon/config").join(file);
@@ -1702,7 +1715,7 @@ fn about_triton(report: &Report) -> Vec<String> {
 #[test]
 #[ignore = "full check: needs the real git"]
 fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
-    let site = checked();
+    let site = checked_on(Site::new(|name| format!("@FAR@/{name}")));
     let before = (below(&site.lab.dir("far")), below(&site.lab.dir("daemon")));
     let report = check(&site.home);
     assert_eq!(about_triton(&report), Vec::<String>::new(), "{report}");
@@ -1718,7 +1731,6 @@ fn an_arena_with_everything_there_is_ok_and_the_check_only_reads() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
     type Break = fn(&Site);
     let cases: [(&str, Break); 17] = [
@@ -1801,7 +1813,6 @@ fn what_is_missing_on_an_arena_gets_one_line_with_what_to_do() {
 /// Nobody else would say so: a server that does not run is no absence of
 /// the Arena, and only the daemon's log tells of it.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_check_says_when_no_mux_server_answers_there() {
     let site = checked();
     let mux = site.lab.dir("far").join("bin/mux");
@@ -1826,7 +1837,6 @@ fn the_check_says_when_no_mux_server_answers_there() {
 /// way there might not carry, stands between that answer and the mux. It is
 /// asked for its sessions, and then for the apps that are connected to it.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
     let site = checked();
     let asked = site.lab.dir("far").join("asked");
@@ -1859,7 +1869,6 @@ fn the_tool_of_the_mux_says_its_version_once_and_then_the_mux_is_asked() {
 /// A question nobody answered is no word that the tool is not there, which
 /// another line would have named: its version and its mux were not asked.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
     let site = checked();
     let far = site.lab.dir("far").display().to_string();
@@ -1890,7 +1899,6 @@ fn a_tool_nobody_could_ask_about_is_said_and_the_arena_is_not_called_ok() {
 
 /// Its mux was not asked, so nobody may read that it answered.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
     let site = checked();
     site.edit("arenas.toml", "mux = \"own\"\nreach", "reach");
@@ -1905,7 +1913,6 @@ fn an_arena_that_names_no_mux_is_not_said_to_be_ok() {
 /// started: a wrong one costs three starts. Only a daemon that runs can
 /// answer.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_check_asks_from_there_whether_the_daemon_answers() {
     let site = checked();
     let asked = site.lab.dir("far").join("asked");
@@ -1943,7 +1950,6 @@ fn the_check_asks_from_there_whether_the_daemon_answers() {
 /// The line about the programs names it. That it could not ask the daemon
 /// either is no second finding.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
     type Break = fn(&Path);
     let cases: [Break; 2] = [
@@ -1966,7 +1972,6 @@ fn while_a_daemon_runs_a_maykr_that_is_no_program_there_is_named_once() {
 
 /// It asked nobody, so nobody may read that the daemon answered.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
     let site = checked();
     fs::create_dir_all(site.home.state()).unwrap();
@@ -1989,7 +1994,6 @@ fn a_maykr_that_cannot_be_run_there_is_not_said_to_reach_the_daemon() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_login_that_is_not_seen_is_a_note_and_what_is_in_the_state_is_not_shown() {
     let site = checked();
     let state = site.lab.dir("far").join("home/agent/.claude.json");
@@ -2002,7 +2006,6 @@ fn a_login_that_is_not_seen_is_a_note_and_what_is_in_the_state_is_not_shown() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_table_for_an_arena_nobody_declared_is_named() {
     let site = checked();
     let path = site.lab.dir("daemon/config/tools.toml");
@@ -2356,7 +2359,6 @@ fn a_clone(it: &Far, arena: &ArenaName) -> PathBuf {
     };
     let real = on_disk(it, arena, &clone);
     fs::create_dir_all(&real).unwrap();
-    it.site.lab.git(&real, &["init", "-q", "-b", "main"]);
     clone
 }
 
@@ -2364,9 +2366,8 @@ fn a_clone(it: &Far, arena: &ArenaName) -> PathBuf {
 /// no credentials for git, no worktree. What it is given beside it is what
 /// every session is: the shims, the guard.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn an_onboarding_session_works_in_the_clone_with_the_guard_and_without_a_seat() {
-    let it = far();
+    let it = far_without_git();
     for arena in [ganymede(), triton()] {
         let clone = a_clone(&it, &arena);
         let real = |path: &Path| on_disk(&it, &arena, path);
@@ -2418,9 +2419,8 @@ fn an_onboarding_session_works_in_the_clone_with_the_guard_and_without_a_seat() 
 /// The tool of an old store stands last on the PATH of the daemon's own
 /// host, behind every shim. Another host has only its own directories.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn the_old_tool_stands_behind_everything_else_an_onboarding_session_finds() {
-    let it = far();
+    let it = far_without_git();
     let tool = it.site.lab.dir("daemon/tools").join("store");
     program(&tool, "#!/bin/false\n");
     it.site.edit(
@@ -2448,9 +2448,8 @@ fn the_old_tool_stands_behind_everything_else_an_onboarding_session_finds() {
 
 /// The trial of the guard goes before its start too.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn no_onboarding_session_starts_where_the_guard_does_not_answer() {
-    let it = far();
+    let it = far_without_git();
     let clone = a_clone(&it, &ganymede());
     program(&it.program(&ganymede(), "guard"), "#!/bin/sh\nexit 0\n");
     let mut launching = onboarding(&it);
@@ -2464,9 +2463,8 @@ fn no_onboarding_session_starts_where_the_guard_does_not_answer() {
 
 /// With yolo off it reads, and asks the Slayer for everything else.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn an_onboarding_session_without_yolo_asks_for_everything_but_reading() {
-    let it = far();
+    let it = far_without_git();
     let clone = a_clone(&it, &ganymede());
     let mut launching = onboarding(&it);
     let (id, spec) = onboards(&clone, false);
@@ -2510,7 +2508,9 @@ fn an_onboarding_takes_the_clone_of_a_person_and_none_of_the_daemons_own() {
         fs::create_dir_all(&real).unwrap();
         it.site.lab.git(&real, &["init", "-q", "-b", "main"]);
     };
-    let found = look(&ganymede(), &a_clone(&it, &ganymede())).unwrap();
+    let clone = a_clone(&it, &ganymede());
+    it.site.lab.git(&clone, &["init", "-q", "-b", "main"]);
+    let found = look(&ganymede(), &clone).unwrap();
     assert_eq!(found.name.as_deref(), Some("gadget"));
     // On another host it is asked over there, and with the git of there.
     let gone = look(&triton(), &it.far.path("home/agent/nothing")).unwrap_err();
@@ -2541,9 +2541,8 @@ fn an_onboarding_takes_the_clone_of_a_person_and_none_of_the_daemons_own() {
 /// An Arena that lacks what a session needs is left out, and a daemon that
 /// has none says of each what it lacks.
 #[test]
-#[ignore = "full check: needs the real git"]
 fn an_arena_without_a_mux_onboards_nothing_and_the_daemon_says_why() {
-    let it = far();
+    let it = far_without_git();
     it.site.edit("arenas.toml", "mux = \"own\"\n", "");
     let shared = it.site.shared(Rc::new(it.far.clone()));
     let parts = shared.onboard_parts(&shared.onboard().unwrap()).unwrap();

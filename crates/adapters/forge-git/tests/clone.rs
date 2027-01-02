@@ -89,9 +89,8 @@ fn worktrees_inside_the_main_checkout_are_refused() {
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn what_cannot_be_configured_is_refused_before_anything_is_made() {
-    let lab = Lab::new("config");
+    let lab = Lab::without_git("config");
     let good = config(&lab, "clone");
     let refused = |change: &dyn Fn(&mut maykr_forge_git::Config)| {
         let mut config = good.clone();

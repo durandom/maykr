@@ -412,11 +412,6 @@ impl<G: Gate> Stage<G> {
         let name = format!("{MAIN}:{file}");
         self.lab.git(&self.lab.remote(), &["show", &name])
     }
-
-    /// The branch of the task's seat.
-    fn branch(&self) -> String {
-        format!("maykr/sentinel/{}", self.task)
-    }
 }
 
 /// Waits until every run under a directory has its verdict.
@@ -452,60 +447,6 @@ const NO_FAIL: &str = r#"
 echo "checking $MAYKR_GATE_HEAD"
 if [ -e fail ]; then echo "fail is in the tree"; exit 1; fi
 "#;
-
-/// A Sentinel that never gets it right: every head has `fail` in it.
-fn never_right(lab: &Lab, tree: &Path, nth: usize) {
-    lab.commit_in(tree, "fail", &format!("attempt {nth}\n"));
-}
-
-#[test]
-#[ignore = "full check: needs the real git"]
-fn a_red_gate_goes_back_to_the_owner_three_times_and_then_to_the_coordinating_role() {
-    let mut stage = with_the_local_gate("exit-red", NO_FAIL, never_right);
-    let seat = sentinel(&stage.task);
-
-    stage.settle();
-
-    // Red goes back to the owner three times. The fourth red verdict goes
-    // to the coordinating role, and the owner is left alone.
-    assert_eq!(
-        stage.woken(&seat),
-        ["r4-assign", "r8-gate-red", "r8-gate-red", "r8-gate-red"]
-    );
-    assert_eq!(stage.woken(&uac()), ["r8-gate-red"]);
-    // Four heads, each really published and really checked on the base.
-    assert_eq!(stage.heads.len(), 4);
-    assert_eq!(
-        stage.lab.on_remote(&stage.branch()),
-        stage.heads.last().cloned()
-    );
-    let verdicts = stage.verdicts();
-    let judged: Vec<_> = verdicts
-        .iter()
-        .map(|(head, base, verdict, _)| (head, base, *verdict))
-        .collect();
-    let wanted: Vec<_> = stage
-        .heads
-        .iter()
-        .map(|head| (head, &stage.start, Verdict::Red))
-        .collect();
-    assert_eq!(judged, wanted);
-    for (head, _, _, evidence) in &verdicts {
-        let path = evidence
-            .as_ref()
-            .expect("a red verdict points to its evidence");
-        let text = fs::read_to_string(path).expect("the evidence is there");
-        assert!(text.starts_with("The check failed: exit code 1."), "{text}");
-        assert!(text.contains(&format!("checking {head}")), "{text}");
-        assert!(text.contains("fail is in the tree"), "{text}");
-    }
-    // Nothing landed and nothing was tried.
-    assert_eq!(stage.landings(), []);
-    assert_eq!(stage.lab.tip(), stage.start);
-    assert!(!stage.is_closed());
-    let owner = stage.store.show(&stage.task).unwrap().owner;
-    assert_eq!(owner.map(|owner| owner.seat), Some(seat));
-}
 
 /// A Sentinel whose first head changes a line that somebody else changes
 /// on the main line while it works. Woken again, it brings its branch up

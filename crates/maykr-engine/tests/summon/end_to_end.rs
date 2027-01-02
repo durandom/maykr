@@ -529,6 +529,7 @@ fn scenario_8_a_red_gate_a_base_that_moved_and_a_conflict_all_end_in_a_landing()
         .collect();
     assert_eq!(reds.collect::<Vec<_>>(), wanted);
     assert_eq!(stage.w.forge.landings(), []);
+    assert!(!stage.w.is_closed(&one));
     assert_eq!(stage.w.owner(&one).unwrap().seat, seat);
 
     // The Slayer has a word with the owner: the fifth head passes. Before

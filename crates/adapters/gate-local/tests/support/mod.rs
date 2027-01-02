@@ -30,6 +30,13 @@ pub fn identity() -> Identity {
 
 /// A clone the adapter made on a lab, in step with its remote.
 pub fn forge(lab: &Lab) -> GitForge {
+    let mut forge = opened(lab);
+    forge.sync().expect("the first sync");
+    forge
+}
+
+/// The same before it ever asked its remote.
+pub fn opened(lab: &Lab) -> GitForge {
     let config = ForgeConfig {
         git: Git::new(lab.program(), lab.home()),
         clone: lab.dir("clone"),
@@ -38,9 +45,7 @@ pub fn forge(lab: &Lab) -> GitForge {
         base: MAIN.to_owned(),
         namespace: DEFAULT_NAMESPACE.to_owned(),
     };
-    let mut forge = GitForge::open(config).expect("the clone opens");
-    forge.sync().expect("the first sync");
-    forge
+    GitForge::open(config).expect("the clone opens")
 }
 
 /// The landing of whoever coordinates, run in no repository.

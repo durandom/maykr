@@ -67,6 +67,7 @@ sh scripts/check.test.sh
 if [ -n "$full" ]; then
     sh scripts/in-memory-tmp.test.sh
     sh scripts/gate.test.sh
+    sh scripts/rehearsal.test.sh
     sh scripts/version.test.sh
 fi
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests for scripts/gate.sh: it is green when all of its three parts are and
+# Tests for scripts/gate.sh: it is green when both of its parts are and
 # after the last of them, it plays with the programs of this build, and an
 # interrupt ends everything it started. The parts are stand-ins that do what a
 # test tells them; nothing is built.
@@ -51,7 +51,7 @@ awk '{ print } / 2>&1 &$/ { print "sleep 0.3 || :" }' "$root/scripts/gate.sh" >"
 sed -e 's/^left=10800$/left=10/' -e 's/tries=300$/tries=5/' \
     "$root/scripts/gate.sh" >"$root/scripts/hasty-gate.sh"
 holds "the stand-ins of the gate differ from it as they should" \
-    test "$(grep -c '^sleep 0.3 || :$' "$root/scripts/slow-gate.sh")" -eq 3 -a \
+    test "$(grep -c '^sleep 0.3 || :$' "$root/scripts/slow-gate.sh")" -eq 2 -a \
     "$(grep -c -e '^left=10$' -e ' tries=5$' "$root/scripts/hasty-gate.sh")" -eq 2
 
 # Two tools to name.
@@ -116,9 +116,9 @@ echo "$part ended" >>"$said"
 [ "$red" != "$part" ]
 END
 printf 'exec sh scripts/part.sh check "$@"\n' >"$root/scripts/check.sh"
-printf 'exec sh scripts/part.sh "rehearsal-${MAYKR_TEST_WT:-git}" "$@"\n' >"$root/scripts/rehearsal.sh"
-# A setsid that takes its time with the rehearsals: until it is done they have
-# no process group of their own.
+printf 'exec sh scripts/part.sh rehearsal "with ${MAYKR_TEST_WT:-git}" "$@"\n' >"$root/scripts/rehearsal.sh"
+# A setsid that takes its time with the rehearsal: until it is done that has
+# no process group of its own.
 mkdir "$tmp/late"
 cat >"$tmp/late/setsid" <<'END'
 #!/bin/sh
@@ -129,8 +129,7 @@ exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die' "$@"
 END
 chmod +x "$tmp/late/setsid"
 check=check
-plain=rehearsal-git
-tool="rehearsal-$tmp/bin/worktree"
+play=rehearsal
 
 # What the parts and cargo do unless a test says otherwise.
 calm() {
@@ -165,7 +164,7 @@ run() { start; finish; }
 
 said() { grep -qx -- "$1" "$tmp/said"; }
 told() { grep -q -- "$1" "$tmp/out"; }
-all() { for part in "$check" "$plain" "$tool"; do said "$part $1" || return 1; done; }
+all() { for part in "$check" "$play"; do said "$part $1" || return 1; done; }
 none_started() { ! grep -q ' called with: ' "$tmp/said"; }
 # No process of a part runs any more.
 all_gone() {
@@ -181,12 +180,12 @@ echo "of an earlier gate" >"$root/target/gate/debug/maykr-older"
 echo "of another tree" >"$root/target/debug/deps/rehearsal-9f9f"
 
 run
-holds "three green parts make a green gate" test "$code" -eq 0
-holds "all three were played to their end" all ended
+holds "two green parts make a green gate" test "$code" -eq 0
+holds "both were played to their end" all ended
 holds "nothing it starts sees a git variable of whoever starts it" test ! -s "$tmp/of_git"
 holds "the check is the full one" grep -q '^check called with: --full;' "$tmp/said"
 copies="$root/target/gate/debug"
-holds "the rehearsals play with the programs of this build" \
+holds "the rehearsal plays with the programs of this build" \
     test "$(cat "$copies/maykr" "$copies/maykrd" "$copies/examples/demo" "$copies/deps/rehearsal")" = \
     "maykr of this build
 maykrd of this build
@@ -195,13 +194,14 @@ deps/rehearsal-0a1b of this build"
 holds "a program that is new in this tree is among them" test -f "$copies/maykr-new"
 holds "a program that this tree does not build is not" \
     test ! -e "$copies/maykr-old" -a ! -e "$copies/maykr-older"
-holds "both rehearsals are given that directory" \
-    test "$(grep -c '^rehearsal-.* maykr maykr-hud maykr-new maykr-shim maykrd ' "$tmp/said")" -eq 2
+given="^rehearsal called with: with $tmp/bin/worktree; .* maykr maykr-hud maykr-new maykr-shim maykrd "
+holds "the rehearsal is given that directory and the worktree tool, and plays once" \
+    test "$(grep -c "$given" "$tmp/said")" -eq 1 -a "$(grep -c '^rehearsal called' "$tmp/said")" -eq 1
 holds "no part can wait for somebody to type" sh -c "! grep -q 'input: a line' '$tmp/said'"
 holds "the build keeps to the Cargo.lock that is committed" \
     sh -c "! grep '^cargo ' '$tmp/said' | grep -v -e ' --locked'"
 
-for part in "$check" "$plain" "$tool"; do
+for part in "$check" "$play"; do
     calm && red=$part && slow=$part && run
     holds "one red part makes it red: ${part##*/}" test "$code" -eq 1
     holds "it does not end before its last part does: ${part##*/}" all ended
@@ -258,7 +258,7 @@ holds "and what was started by then" all_gone
 calm && seconds=20 && ends_gate=check && path="$tmp/late:$tmp/bin" && run
 sleep 0.7
 holds "an interrupt before the parts have their process groups ends it" test "$code" -eq 130
-holds "and nobody goes on after it" sh -c "! grep -q '^rehearsal-.* runs$' '$tmp/said'"
+holds "and nobody goes on after it" sh -c "! grep -q '^rehearsal runs$' '$tmp/said'"
 holds "nor does what had its group" all_gone
 
 : >"$tmp/pids"
@@ -271,7 +271,7 @@ holds "after the build, so that cargo does not go on alone" all_gone
 holds "and nothing is played after a TERM" none_started
 
 : >"$tmp/pids"
-calm && seconds=20 && stays=rehearsal-git && script=hasty-gate.sh && run
+calm && seconds=20 && stays=rehearsal && script=hasty-gate.sh && run
 holds "a part that hangs makes it red" test "$code" -eq 124
 holds "it says what hangs" told '^gate: check hangs$'
 holds "and nothing of them runs, not even what will not go" all_gone

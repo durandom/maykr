@@ -150,7 +150,7 @@ pub struct Lab {
     git: PathBuf,
     /// Held as long as the lab lives. Declared last: it is let go after
     /// the directory is removed.
-    _turn: Turn,
+    _turn: Option<Turn>,
 }
 
 /// The name of the main line in every lab.
@@ -216,7 +216,7 @@ impl Lab {
         let lab = Self {
             scratch: Scratch::new(what),
             git: git_program(),
-            _turn: turn,
+            _turn: Some(turn),
         };
         copy(first_lab(), lab.scratch.path());
         // The one thing in a repository that names its place.
@@ -225,6 +225,24 @@ impl Lab {
         let remote = lab.remote();
         let text = text.replace(ELSEWHERE, remote.to_str().expect("text"));
         fs::write(&config, text).expect("the configuration of the clone");
+        lab
+    }
+
+    /// A lab without a repository, whose `git` is a stand-in: for a test
+    /// that needs the directories, and a clone that can be opened. It waits
+    /// for no other lab.
+    pub fn without_git(what: &str) -> Self {
+        let scratch = Scratch::new(what);
+        let git = scratch.path().join("git-stand-in");
+        maykr_testkit::put_program(&git, include_str!("stand-in.sh"));
+        let lab = Self {
+            scratch,
+            git,
+            _turn: None,
+        };
+        for dir in [lab.remote(), lab.home()] {
+            fs::create_dir_all(dir).expect("a directory");
+        }
         lab
     }
 

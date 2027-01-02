@@ -1,21 +1,22 @@
 #!/bin/sh
-# What a tree passes before main takes it: the full check, and the rehearsal
-# twice, with plain git's worktrees and with those of the worktree tool. All
-# three at the same time.
+# What a tree passes before it is installed: the full check with every real
+# tool, those the CI does not have among them, and the rehearsal with the
+# worktree tool, in which one scene plays with plain git's worktrees too. Both
+# at the same time.
 #
 #   MAYKR_TEST_BD=/path/to/the/work/store/tool \
 #   MAYKR_TEST_WT=/path/to/the/worktree/tool sh scripts/gate.sh
 #
-# The exit code is 0 when all three ended with 0. Their output lies in
+# The exit code is 0 when both ended with 0. Their output lies in
 # target/gate/, a file for each. Until it has ended, leave the tree alone and
 # start no other gate in it.
 #
 # Every call of cargo puts the programs of the build in their place anew: for
-# a moment they are not there. So the rehearsals are played with copies.
+# a moment they are not there. So the rehearsal is played with copies.
 set -eu
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="$PWD/target" CARGO_INCREMENTAL=0
-# As in scripts/check.sh: the rehearsals see no git variable of the caller either.
+# As in scripts/check.sh: the rehearsal sees no git variable of the caller either.
 for name in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 # Three hours, five times what the slowest gate on a busy machine took. What
 # still runs then hangs.
@@ -86,15 +87,12 @@ end() {
 # Each part in a process group of its own, so that all of it can be ended. A
 # shell without a terminal cannot always make one; where setsid is, it can.
 if command -v setsid >/dev/null; then alone=setsid; else alone='' && set -m; fi
-echo "gate: the full check and both rehearsals run; see $out/*.log"
+echo "gate: the full check and the rehearsal run; see $out/*.log"
 $alone sh scripts/check.sh --full </dev/null >"$out/check.log" 2>&1 &
 parts="check=$!"
-MAYKR_BUILT="$out/debug" MAYKR_TEST_WT='' \
-    $alone sh scripts/rehearsal.sh </dev/null >"$out/rehearsal-git.log" 2>&1 &
-parts="$parts rehearsal-git=$!"
 MAYKR_BUILT="$out/debug" \
-    $alone sh scripts/rehearsal.sh </dev/null >"$out/rehearsal-tool.log" 2>&1 &
-parts="$parts rehearsal-tool=$!"
+    $alone sh scripts/rehearsal.sh </dev/null >"$out/rehearsal.log" 2>&1 &
+parts="$parts rehearsal=$!"
 # The gate waits in its own group: with the other way still on, the shell gives
 # the terminal to each program it waits for, and Ctrl-C reaches only that.
 set +m

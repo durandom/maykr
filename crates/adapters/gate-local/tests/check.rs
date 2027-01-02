@@ -12,7 +12,7 @@ use maykr_gate_local::{ConfigError, LocalGate, inherited_env};
 use maykr_git_lab::Lab;
 use maykr_testkit::gate_contract::GateBench;
 use support::{
-    GateLab, WAITING_CHECK, config, evidence, forge, gate, judged, out, run, seen, verdict,
+    GateLab, WAITING_CHECK, config, evidence, forge, gate, judged, opened, out, run, seen, verdict,
 };
 
 /// A check that writes down where it ran and on what, and passes.
@@ -473,17 +473,18 @@ wait
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
-    let bench = GateLab::new();
-    let passing = bench.passing();
+    let lab = Lab::without_git("gate");
+    let gate = gate(&lab, &opened(&lab), "true");
+    let head = "a".repeat(40).parse().unwrap();
+    let passing = run("maykr-12", &head, &"b".repeat(40).parse().unwrap());
     // What a run leaves when its script died and the number of its group
     // went to other processes that live on.
     use std::os::unix::process::CommandExt;
     let mut other = std::process::Command::new("/bin/sh");
     other.args(["-c", "sleep 600"]).process_group(0);
     let mut other = other.spawn().unwrap();
-    let dir = bench.gate.evidence(&passing);
+    let dir = gate.evidence(&passing);
     let dir = dir.parent().unwrap();
     fs::create_dir_all(dir).unwrap();
     fs::write(dir.join("group"), other.id().to_string()).unwrap();
@@ -492,11 +493,11 @@ fn a_run_without_a_verdict_long_after_its_time_limit_counts_as_cut_off() {
         .unwrap()
         .as_secs();
     fs::write(dir.join("started"), now.to_string()).unwrap();
-    assert_eq!(bench.gate.status(&passing), GateStatus::Running);
+    assert_eq!(gate.status(&passing), GateStatus::Running);
 
     fs::write(dir.join("started"), (now - 3600).to_string()).unwrap();
 
-    let status = bench.gate.status(&passing);
+    let status = gate.status(&passing);
     let _ = (other.kill(), other.wait());
     assert!(matches!(status, GateStatus::Unknown { .. }), "{status:?}");
 }
@@ -576,10 +577,9 @@ fn the_working_tree_of_a_run_that_is_over_is_cleared_away_and_its_verdict_stays(
 }
 
 #[test]
-#[ignore = "full check: needs the real git"]
 fn a_gate_without_a_command_or_without_time_is_not_made() {
-    let lab = Lab::new("config");
-    let forge = forge(&lab);
+    let lab = Lab::without_git("config");
+    let forge = opened(&lab);
     let good = config(&lab, &forge, "true");
 
     let mut none = good.clone();
