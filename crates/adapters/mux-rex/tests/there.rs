@@ -15,7 +15,6 @@ mod support;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use maykr_bounded::Job;
@@ -27,41 +26,12 @@ use maykr_daemon::tools::LocalExec;
 use maykr_daemon::{Contacts, Watched};
 use maykr_mux_rex::{RexMux, Server};
 use maykr_testkit::FarArena;
-use support::{Bench, KeptDir, PrivateServer, Reached, arena, new_namespace, skipped};
+use support::{KeptDir, PrivateServer, arena, new_namespace, skipped};
 
 /// The host of `name`, played by a directory (`support::far_host`).
 fn host(name: &str, root: &Path) -> FarArena {
     support::far_host(name, root)
 }
-
-/// The server that listens on `name` in `root`, the root of the host of
-/// `of`, asked over there.
-fn there(of: &'static str, root: &Path, name: &str) -> Reached {
-    support::over_there(of, root, name)
-}
-
-/// The two servers all cases of the contract share.
-fn servers() -> &'static (PrivateServer, PrivateServer) {
-    static SERVERS: OnceLock<(PrivateServer, PrivateServer)> = OnceLock::new();
-    SERVERS.get_or_init(|| {
-        (
-            PrivateServer::start("a", &support::UNLIMITED),
-            PrivateServer::start("b", &support::UNLIMITED),
-        )
-    })
-}
-
-/// The bench of the contract with every Arena on "another host".
-fn bench() -> Bench {
-    let (a, b) = servers();
-    Bench::stand_in(
-        &there("ganymede", a.dir(), "s.sock"),
-        &there("triton", b.dir(), "s.sock"),
-        there("nereid", a.dir(), "nobody.sock"),
-    )
-}
-
-maykr_testkit::mux_contract!(#[ignore = "full check: needs the real rex"] || Box::new(bench()), unless skipped);
 
 fn id() -> SummonId {
     let id = "42:r4-assign:sentinel@maykr/maykr-12".parse();
@@ -166,14 +136,29 @@ fn the_mux_there_is_asked_there_and_no_tool_of_this_host_runs() {
     let label = format!("{namespace}@{mark}/{} maykr-12", id());
     assert_eq!(server.terminals(&format!("{namespace}@/")), [label]);
     assert_eq!(server.labels(), ["maykr"]);
+    // Every other verb goes the same way. What each does is the contract's,
+    // which `contract.rs` keeps on this host: the tool gets the same words.
+    let listed = mux.list(&arena("second")).expect("a list");
+    assert_eq!(listed.len(), 1);
+    let sent = mux.send(&arena("second"), &id(), "Said from afar.");
+    assert_eq!(sent, Ok(()));
     // Each verb is one command there, and so one connection to that host.
     let calls = host.calls();
-    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls.len(), 4, "{calls:?}");
     for call in &calls {
         assert_eq!(call.program, "/on-second/bin/rex");
         let named = ["-S", "unix:///on-second/s.sock", "--autostart=false"];
         assert_eq!(call.args[..3], named);
     }
+    support::wait_until("the text to arrive", || {
+        let seen = mux.screen(&arena("second"), &id()).expect("a screen");
+        format!("{seen:?}").contains("Said from afar.")
+    });
+    let view = mux.view(&arena("second"), &id());
+    assert_eq!(view.state, SessionState::Running);
+    assert_eq!(mux.stop(&arena("second"), &id()), Ok(()));
+    assert_eq!(mux.state(&arena("second"), &id()), SessionState::Absent);
+    assert_eq!(server.terminals(&format!("{namespace}@/")), [""; 0]);
     // The daemon's own tool is another matter: here there is none.
     let own = mux.list(&arena("first"));
     assert!(matches!(own, Err(MuxError::Unreachable { .. })), "{own:?}");

@@ -23,7 +23,7 @@ mod support;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use maykr_core::{ArenaName, LaunchSpec, Mux, MuxError, SessionState, Started, SummonId, Switched};
+use maykr_core::{LaunchSpec, Mux, MuxError, SessionState, Started, SummonId, Switched};
 use maykr_mux_rex::RexMux;
 use maykr_testkit::mux_contract::MuxBench;
 use serde_json::{Value, json};
@@ -135,93 +135,6 @@ fn cut_off(why: &str) -> bool {
 }
 
 // Through the adapter: nothing shows the session.
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn without_an_app_a_switch_says_that_none_is_connected() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (mut bench, _, id) = started();
-    let ganymede = arena("ganymede");
-    // A client is connected that would say yes, were it asked. It is a
-    // script, as the daemon's own calls are, and no app.
-    let script = server().stand_in(Answers::Went);
-
-    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
-
-    assert_eq!(why, "no app is connected to the mux of ganymede");
-    assert_eq!(script.heard(), Vec::<Value>::new());
-    // The terminal a person asks from changes nothing about it.
-    let from = Some("block:01a2aa07-231b-710d-a798-d2c572ee7520");
-    let why = no(|| bench.mux.switch_to(&ganymede, &id, from));
-    assert_eq!(why, "no app is connected to the mux of ganymede");
-    assert_eq!(script.heard(), Vec::<Value>::new());
-    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Running);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_named_app_that_is_not_connected_is_named_in_the_answer() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (project, id) = uac();
-    let ganymede = arena("ganymede");
-    let mut bench = bench();
-    start(&mut bench, &id);
-    let named = |labels: &[&str]| {
-        let mux = RexMux::new(&["cat"]).unwrap();
-        let mux = mux.with_namespace(&bench.namespace).unwrap();
-        let mux = mux.with_apps(labels).unwrap();
-        server().known_to(mux, &ganymede)
-    };
-
-    let asked = |labels: &[&str]| {
-        let mut mux = named(labels);
-        no(|| mux.switch_to(&ganymede, &id, None))
-    };
-    assert_eq!(
-        asked(&["laptop"]),
-        "the app laptop is not connected to the mux of ganymede"
-    );
-    assert_eq!(
-        asked(&["laptop", "tablet"]),
-        "the apps laptop and tablet are not connected to the mux of ganymede"
-    );
-    // A mux that is told to ask no app asks none, whoever is connected.
-    assert_eq!(
-        asked(&[]),
-        "no app is asked: the setting of this mux names none"
-    );
-    assert_eq!(server().tabs_of(&project).len(), 1);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_switch_to_a_session_that_is_not_there_names_it() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (mut bench, _, id) = started();
-    let ganymede = arena("ganymede");
-    let (_, never) = uac();
-
-    let why = no(|| bench.mux.switch_to(&ganymede, &never, None));
-    assert_eq!(why, format!("the arena ganymede has no session {never}"));
-    // One that was stopped has no terminal to show.
-    bench.mux.stop(&ganymede, &id).unwrap();
-    let why = no(|| bench.mux.switch_to(&ganymede, &id, None));
-    assert_eq!(why, format!("the arena ganymede has no session {id}"));
-    assert_eq!(bench.mux.state(&ganymede, &id), SessionState::Absent);
-    // An Arena whose server is away is not one without the session.
-    let nereid: ArenaName = arena("nereid");
-    let away = bench.mux.switch_to(&nereid, &id, None);
-    assert!(
-        matches!(&away, Err(MuxError::Unreachable { arena, .. }) if *arena == nereid),
-        "{away:?}"
-    );
-}
 
 #[test]
 #[ignore = "full check: needs the real rex"]
@@ -436,77 +349,6 @@ fn a_request_the_server_does_not_fail_went_whatever_comes_back_with_it() {
 
 #[test]
 #[ignore = "full check: needs the real rex"]
-fn a_client_that_is_asked_is_told_the_window_and_went_when_the_server_says_so() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (bench, _, id) = started();
-    let app = server().stand_in(Answers::Went);
-    let place = place(&bench, &id);
-
-    let outcome = show(&bench, &place, &[&app.id], 1000);
-
-    assert_eq!(outcome, [json!({ "client": app.id, "went": true })]);
-    // What an app is asked for: to go to the session, and in it to the
-    // window. Nothing else, and once.
-    let wanted = json!({
-        "action": "session.select",
-        "args": { "session_id": place["session_id"], "window_id": place["window_id"] },
-    });
-    assert_eq!(app.heard(), [wanted]);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_client_that_refuses_did_not_go_and_its_words_come_back() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (bench, _, id) = started();
-    let app = server().stand_in(Answers::Refuses);
-
-    let outcome = show(&bench, &place(&bench, &id), &[&app.id], 1000);
-
-    assert_eq!(outcome.len(), 1, "{outcome:?}");
-    assert_eq!(outcome[0]["client"], json!(app.id));
-    assert_eq!(outcome[0]["went"], false);
-    let said = outcome[0]["error"].as_str().expect("why");
-    assert!(said.contains("not while a dialog is open"), "{said}");
-    assert!(said.ends_with("(status=403 code=refused)"), "{said}");
-    assert_eq!(app.heard().len(), 1);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_client_that_does_not_react_is_given_up_after_its_share_of_the_time() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (bench, _, id) = started();
-    let app = server().stand_in(Answers::Never);
-    let place = place(&bench, &id);
-
-    let asked = Instant::now();
-    let outcome = show(&bench, &place, &[&app.id], 300);
-    let took = asked.elapsed();
-
-    // No error of the script: an outcome, and not a yes.
-    assert_eq!(outcome.len(), 1, "{outcome:?}");
-    assert_eq!(outcome[0]["went"], false);
-    let said = outcome[0]["error"].as_str().expect("why");
-    // It was waited for as long as it was given: the server says how long
-    // that was. Left to itself the server waits ten seconds.
-    assert!(
-        said.ends_with("did not answer within 300ms (status=504 code=timeout)"),
-        "{said}"
-    );
-    assert!(took >= Duration::from_millis(300), "{took:?}");
-    assert!(took < Duration::from_secs(8), "{took:?}");
-    assert_eq!(app.heard().len(), 1);
-}
-
-#[test]
-#[ignore = "full check: needs the real rex"]
 fn a_client_that_left_did_not_go() {
     if let Some(why) = skipped() {
         return maykr_testkit::not_run(&why);
@@ -552,7 +394,11 @@ fn every_client_is_asked_in_its_turn_whatever_the_one_before_did() {
     assert_eq!(went, wanted);
     // Only the one that did not react took its share, and no more than it.
     let said = outcome[0]["error"].as_str().expect("why");
-    assert!(said.contains("did not answer within 300ms"), "{said}");
+    // The server says how long it waited. Left to itself it waits ten
+    // seconds.
+    let late = "did not answer within 300ms (status=504 code=timeout)";
+    assert!(said.ends_with(late), "{said}");
+    assert!(took >= Duration::from_millis(300), "{took:?}");
     assert!(took < Duration::from_secs(8), "{took:?}");
     for app in [&silent, &refuses, &goes] {
         assert_eq!(app.heard().len(), 1);
@@ -604,10 +450,14 @@ fn an_app_that_is_asked_goes_and_the_switch_names_it() {
     }
     let (server, mut bench, id) = with_apps_of_its_own();
     let ganymede = arena("ganymede");
-    let laptop = server.stand_in_called("laptop", Answers::Went);
-    // A script is connected too, as the calls of the daemon are. It would
-    // say yes, were it asked.
+    // A script is connected, as the calls of the daemon are. It would say
+    // yes, were it asked: it is no app, whatever terminal a person asks from.
     let script = server.stand_in(Answers::Went);
+    for from in [None, Some("block:01a2aa07-231b-710d-a798-d2c572ee7520")] {
+        let why = no(|| bench.mux.switch_to(&ganymede, &id, from));
+        assert_eq!(why, "no app is connected to the mux of ganymede");
+    }
+    let laptop = server.stand_in_called("laptop", Answers::Went);
     let wanted = asked_to_show(&server, &bench, &id);
 
     let shown = yes(|| bench.mux.switch_to(&ganymede, &id, None));

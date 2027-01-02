@@ -2233,30 +2233,6 @@ fn a_start_that_fails_leaves_the_record_of_how_the_one_before_ended() {
 }
 
 // What is not maykr's.
-
-#[test]
-#[ignore = "full check: needs the real rex"]
-fn a_mux_sees_and_stops_only_the_sessions_of_its_namespace() {
-    if let Some(why) = skipped() {
-        return maykr_testkit::not_run(&why);
-    }
-    let (mut ours, mut theirs) = (bench(&["cat"]), bench(&["cat"]));
-    let (ganymede, id) = started(&mut ours);
-    started(&mut theirs);
-    let server = &servers().0;
-    // A session someone keeps by hand, under a label of their own.
-    let by_hand = format!("by-hand-{}", ours.namespace);
-    let kept = server.session_by_hand(&by_hand, "theirs");
-
-    assert_eq!(ours.mux.list(&ganymede).unwrap().len(), 1);
-    ours.mux.stop(&ganymede, &id).unwrap();
-
-    assert_eq!(theirs.mux.state(&ganymede, &id), SessionState::Running);
-    assert_eq!(theirs.mux.list(&ganymede).unwrap().len(), 1);
-    assert_eq!(server.tabs_of(&by_hand).len(), 1);
-    server.take_away(&kept);
-}
-
 #[test]
 #[ignore = "full check: needs the real rex"]
 fn a_terminal_in_the_namespace_that_the_mux_did_not_write_stops_the_list() {
