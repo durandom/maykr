@@ -10,3 +10,12 @@ publish.workspace = true
 [dependencies]
 maykr-api = { path = "../maykr-api" }
 maykr-core = { path = "../maykr-core" }
+
+# The HUD and the CLI over one daemon in memory: they say the same.
+[dev-dependencies]
+maykr-cli = { path = "../maykr-cli" }
+maykr-engine = { path = "../maykr-engine" }
+maykr-hud = { path = "../maykr-hud" }
+maykr-testkit = { path = "../maykr-testkit" }
+ratatui = { version = "0.30.2", default-features = false }
+serde_json = "1"

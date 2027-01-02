@@ -20,7 +20,7 @@ use crate::args::{Command, Parsed};
 use crate::credential::NOT_SHOWN;
 use crate::seat;
 use crate::toon::{CLIP, Cell, Toon, clip, span, time};
-use crate::{adopt, onboard};
+use crate::{adopt, board, onboard};
 use crate::{commands, onboarding, opening, session};
 
 /// How much of a text a row of a table shows before it cuts.
@@ -39,6 +39,8 @@ pub struct Ctx<'a> {
     /// The call went with the token of a seat taken by hand in this
     /// terminal.
     pub by_hand: bool,
+    /// What the HUD says of the bead that is shown.
+    pub page: Option<&'a board::Page>,
 }
 
 impl Ctx<'_> {
@@ -269,7 +271,12 @@ pub fn reply(reply: &Reply, ctx: &Ctx) -> String {
         Reply::Dismissed { bead } => {
             out.text(0, "dismissed", bead);
         }
-        Reply::Bead(bead) => self::bead(&mut out, &mut hints, bead, ctx),
+        Reply::Bead(bead) => {
+            self::bead(&mut out, &mut hints, bead, ctx);
+            if let Some(page) = ctx.page {
+                page.toon(&mut out, &mut hints, ctx);
+            }
+        }
         Reply::Beads { total, beads } => self::beads(&mut out, &mut hints, *total, beads, ctx),
         Reply::Waits {
             total,

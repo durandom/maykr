@@ -210,6 +210,7 @@ fn with_apply_the_beads_come_over_and_the_answer_says_which_did_not() {
             parsed: &Default::default(),
             project: None,
             by_hand: false,
+            page: None,
         },
     );
     let expected = format!(
@@ -811,6 +812,7 @@ fn a_store_that_was_not_cleaned_is_named_in_the_answer() {
         parsed: &Default::default(),
         project: None,
         by_hand: false,
+        page: None,
     };
     let said = maykr_cli::render::reply(&answer, &ctx);
     assert!(said.contains("\nnot_cleaned: the disk is full\n"), "{said}");

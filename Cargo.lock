@@ -984,7 +984,13 @@ name = "maykr-view"
 version = "0.0.0"
 dependencies = [
  "maykr-api",
+ "maykr-cli",
  "maykr-core",
+ "maykr-engine",
+ "maykr-hud",
+ "maykr-testkit",
+ "ratatui",
+ "serde_json",
 ]
 
 [[package]]

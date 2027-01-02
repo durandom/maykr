@@ -1,9 +1,11 @@
 //! What the page of one mission or task says beside its state and what is next.
 
-use maykr_api::{BeadRow, BeadView, CommentView};
-use maykr_core::protocol::INBOX_ENTRY;
+use maykr_api::{BeadRow, BeadView, CommentView, InboxView};
+use maykr_core::protocol::{INBOX_ENTRY, REPLY_TO};
 use maykr_core::steering::ANSWER;
-use maykr_core::{Actor, BeadId, BeadKind, BeadState, SeatAddress, Timestamp};
+use maykr_core::{
+    Actor, BeadId, BeadKind, BeadState, InboxKind, ProjectKey, SeatAddress, Timestamp,
+};
 
 use crate::Look;
 use crate::board::{self, Section};
@@ -218,6 +220,57 @@ pub fn notices(bead: &BeadView) -> Vec<(Option<SeatAddress>, &str)> {
         (who, &entry[from..])
     });
     notices.collect()
+}
+
+/// What of a bead waits for the Slayer, as their Inbox has it, without the options of a question.
+/// For a caller that may read beads and is not given the Inbox.
+pub fn for_the_slayer(project: &ProjectKey, bead: &BeadView) -> Vec<InboxView> {
+    let item = |kind: InboxKind, text: &str| InboxView {
+        project: project.clone(),
+        bead: bead.id.clone(),
+        kind,
+        text: text.to_owned(),
+        about: None,
+        options: Vec::new(),
+        recommendation: None,
+        asked_by: None,
+    };
+    let mut items = Vec::new();
+    if bead.kind == BeadKind::Decision && bead.state != BeadState::Closed {
+        let seat = bead.metadata.get(REPLY_TO);
+        items.push(InboxView {
+            about: bead.parent.clone(),
+            asked_by: seat.and_then(|seat| seat.parse().ok()),
+            ..item(InboxKind::Decision, &bead.title)
+        });
+    }
+    // Which of the two kinds a note is makes no difference here: neither asks.
+    let notes = notices(bead).into_iter();
+    items.extend(notes.map(|(_, text)| item(InboxKind::Notice, text)));
+    items
+}
+
+/// The same of a bead whose texts were not read: that something is there, and not who says it.
+pub fn unheard(project: &ProjectKey, row: &BeadRow) -> InboxView {
+    let asks = row.kind == BeadKind::Decision;
+    InboxView {
+        project: project.clone(),
+        bead: row.id.clone(),
+        kind: if asks {
+            InboxKind::Decision
+        } else {
+            InboxKind::Notice
+        },
+        text: if asks {
+            row.title.clone()
+        } else {
+            String::new()
+        },
+        about: row.parent.clone().filter(|_| asks),
+        options: Vec::new(),
+        recommendation: None,
+        asked_by: None,
+    }
 }
 
 /// A question that was answered.

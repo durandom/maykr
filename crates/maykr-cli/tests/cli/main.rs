@@ -5,6 +5,7 @@
 
 mod adopt;
 mod agreed;
+mod board;
 mod commands;
 mod credential;
 mod guide;
@@ -532,6 +533,7 @@ impl Busy {
             vec!["post", "uac@maykr", "Look at this.", "--about", &one],
             vec!["reply", &self.mail, "Seen."],
             vec!["show", &one],
+            vec!["board"],
             vec!["list"],
             vec!["ready"],
             vec!["waits"],

@@ -2,7 +2,7 @@
 //! the first HUD of the Slayer.
 //!
 //! The CLI decides nothing and holds nothing. It turns a command line into
-//! one request, sends it with the token of its environment, and prints the
+//! one request (a few into several), sends it with the token of its environment, and prints the
 //! response. Who is calling is for the daemon to say: no command has a way
 //! to name its caller. All of it is the function `run`; the binary is a
 //! thin shell around it.
@@ -11,6 +11,7 @@ pub mod adopt;
 pub mod again;
 pub mod agreed;
 pub mod args;
+pub mod board;
 pub mod commands;
 pub mod credential;
 pub mod guide;
@@ -188,8 +189,9 @@ fn help_group(word: &str) -> String {
 }
 
 /// Runs the CLI once: reads the command line, asks the daemon at most
-/// once (many old beads and `agreed` are the exceptions), and gives what to print and the exit code. `args` are the
-/// arguments without the name of the program.
+/// once, and gives what to print and the exit code. Many old beads, `agreed`, `board` and `show`
+/// are the exceptions: they put together what several answers say. `args` are the arguments
+/// without the name of the program.
 ///
 /// What the daemon adds to its answer for a Session (`hints`) goes to
 /// stderr, after everything else: stdout and the exit code are the same
@@ -359,6 +361,7 @@ fn answered(
         parsed: &parsed,
         project: named,
         by_hand,
+        page: None,
     };
     // The home view says what answers, whatever the daemon says.
     let mut head = Toon::new();
@@ -372,7 +375,23 @@ fn answered(
         Some(tells) => tells(line),
         None => said.push_str(&format!("{line}\n")),
     };
+    let mut page = None;
     let (answer, stopped) = match pieces {
+        None if command.path == [board::WORD] => {
+            match board::board(&mut envelope, transport, &parsed) {
+                Ok(board) if json => return Output::ok(board.json()),
+                Ok(board) => return Output::ok(board.toon(&ctx)),
+                Err(board::Stop::Said(other)) => (Ok(other), None),
+                Err(board::Stop::Lost(why)) => (Err(why), None),
+            }
+        }
+        None if command.path == [board::SHOW] => {
+            let answer = transport.call(&envelope);
+            if let Ok(Response::Done(Reply::Bead(bead))) = &answer {
+                page = board::page(&mut envelope, transport, bead);
+            }
+            (answer, None)
+        }
         None if command.path == [agreed::WORD] => (agreed::mark(&mut envelope, transport), None),
         None => (transport.call(&envelope), None),
         Some(pieces) => {
@@ -570,10 +589,17 @@ fn answered(
         // The look, with what was chosen on the command line laid over it.
         onboarding::preview(view, &parsed, json)
     } else if json {
-        let line = serde_json::to_string(&reply).unwrap_or_default();
+        let mut line = serde_json::to_string(&reply).unwrap_or_default();
+        // One more member of the same object.
+        if let Some(page) = &page
+            && line.pop() == Some('}')
+        {
+            line.push_str(&format!(",\"page\":{}}}", page.value()));
+        }
         format!("{line}\n")
     } else {
-        format!("{head}{}", render::reply(&reply, &ctx))
+        let page = page.as_ref();
+        format!("{head}{}", render::reply(&reply, &Ctx { page, ..ctx }))
     };
     Output {
         stdout,

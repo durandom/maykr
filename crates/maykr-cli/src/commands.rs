@@ -10,7 +10,7 @@ use maykr_core::steering::Action;
 use maykr_core::{ChangeSeq, ClaimNumber, InboxKind, Report, WaitingOn};
 
 use crate::args::{Command, Flag, For, Parsed};
-use crate::{agreed, history, onboarding, opening};
+use crate::{agreed, board, history, onboarding, opening};
 
 /// How many beads a list gives when no limit is named.
 pub const DEFAULT_LIMIT: u32 = 100;
@@ -335,11 +335,37 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["show"],
         who: For::Both,
-        does: "Show one bead, with what steering says about it",
+        does: "Show one bead, with what steering says about it and what the HUD says: state, next step, progress, tasks, what the plan lacks, whether the Slayer agreed",
         args: &[("bead", true)],
         flags: &[FULL],
         examples: &["maykr show maykr-7", "maykr show maykr-7 --full"],
         build: |p| Ok(Verb::Show { bead: p.typed(0)? }),
+    },
+    Command {
+        path: &[board::WORD],
+        who: For::Both,
+        does: "List the missions as the HUD has them: section, state, tasks done, next step, a notice, and whether the Slayer agreed (\"you\" in it is the Slayer)",
+        args: &[],
+        flags: &[
+            Flag::switch("cleared", "The cleared missions too"),
+            Flag::switch("single", "The single tasks too, one by one"),
+            Flag::value(
+                "find",
+                "text",
+                "Only missions with this text in a title or an id, or in that of a task",
+            ),
+            Flag::value(
+                "texts",
+                "n",
+                "The most beads whose texts are read, a request each (default 30)",
+            ),
+            FULL,
+        ],
+        examples: &["maykr board", "maykr board --cleared --single"],
+        build: |p| {
+            board::texts(p)?;
+            Ok(board::all())
+        },
     },
     Command {
         path: &["list"],
@@ -391,7 +417,7 @@ pub static COMMANDS: &[Command] = &[
     Command {
         path: &["waits"],
         who: For::Both,
-        does: "Show who waits for whom, since when, why, and what to do about it",
+        does: "Show who waits for whom, since when, why, and what to do about it: also what lacks only the go, a green head that nobody landed, and a seat without a bead",
         args: &[],
         flags: &[LIMIT],
         examples: &["maykr waits"],
